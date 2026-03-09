@@ -15,8 +15,8 @@ class Environment {
   // Default local development URL
   // Uses local network IP for mobile device testing
   // To override, use: flutter run --dart-define=API_URL=http://YOUR_IP:3030/api/v1
-  // static const String _localDevUrl = 'https://mychurch.evols.online/api/v1';  
-  static const String _localDevUrl = 'http://192.168.1.185:3030/api/v1';
+  static const String _localDevUrl = 'https://mychurch.evols.online/api/v1';  
+  // static const String _localDevUrl = 'http://192.168.1.185:3030/api/v1';
 
   // API Base URLs for different environments
   static const Map<String, String> _baseUrls = {
