@@ -1,0 +1,644 @@
+import 'dart:convert';
+import 'dart:async';
+import 'package:flutter/foundation.dart';
+// import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+import '../utils/constants.dart';
+import '../main.dart';
+
+/// API Service
+/// Handles all HTTP requests to the backend API with automatic token refresh
+class ApiService {
+  // Singleton pattern
+  static final ApiService _instance = ApiService._internal();
+  factory ApiService() => _instance;
+  ApiService._internal() {
+    // Cache the base URL once during initialization to prevent changes
+    _cachedBaseUrl = AppConstants.baseUrl;
+    if (kDebugMode) {
+      print('API Service initialized with base URL: $_cachedBaseUrl');
+    }
+  }
+
+  String? _authToken;
+  String? _refreshToken;
+  bool _isRefreshing = false;
+  final List<Completer<bool>> _refreshCompleters = [];
+  late final String _cachedBaseUrl; // Cache base URL to prevent runtime changes
+
+  /// Initialize auth token from storage
+  Future<void> init() async {
+    final prefs = await SharedPreferences.getInstance();
+    _authToken = prefs.getString(AppConstants.tokenKey);
+    _refreshToken = prefs.getString(AppConstants.refreshTokenKey);
+  }
+
+  /// Set tokens manually (used by AuthProvider)
+  Future<void> setTokens(String accessToken, String refreshToken) async {
+    _authToken = accessToken;
+    _refreshToken = refreshToken;
+  }
+
+  /// Clear tokens manually (used by AuthProvider)
+  Future<void> clearTokens() async {
+    _authToken = null;
+    _refreshToken = null;
+  }
+
+  /// Get headers with authentication token
+  Map<String, String> _getHeaders({bool includeAuth = true}) {
+    final headers = {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+    };
+
+    if (includeAuth && _authToken != null) {
+      headers['Authorization'] = 'Bearer $_authToken';
+    }
+
+    return headers;
+  }
+
+  /// Save auth token and refresh token
+  Future<void> _saveTokens(String accessToken, String refreshToken) async {
+    _authToken = accessToken;
+    _refreshToken = refreshToken;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(AppConstants.tokenKey, accessToken);
+    await prefs.setString(AppConstants.refreshTokenKey, refreshToken);
+  }
+
+  /// Save user data
+  Future<void> _saveUserData(Map<String, dynamic> userData) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(AppConstants.userKey, json.encode(userData));
+  }
+
+  /// Get saved user data
+  Future<Map<String, dynamic>?> getSavedUserData() async {
+    final prefs = await SharedPreferences.getInstance();
+    final userDataString = prefs.getString(AppConstants.userKey);
+    if (userDataString != null) {
+      return json.decode(userDataString) as Map<String, dynamic>;
+    }
+    return null;
+  }
+
+  /// Clear auth token and refresh token
+  Future<void> clearToken() async {
+    _authToken = null;
+    _refreshToken = null;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(AppConstants.tokenKey);
+    await prefs.remove(AppConstants.refreshTokenKey);
+    await prefs.remove(AppConstants.userKey);
+  }
+
+  /// Public method to refresh token (used by AuthProvider)
+  Future<Map<String, dynamic>> refreshToken(String refreshToken) async {
+    try {
+      final url = Uri.parse('$_cachedBaseUrl${AppConstants.refreshEndpoint}');
+      if (kDebugMode) {
+        print('🔄 Refresh token request to: $url');
+        print('🔄 Refresh token (first 20 chars): ${refreshToken.substring(0, refreshToken.length > 20 ? 20 : refreshToken.length)}...');
+      }
+
+      final response = await http.post(
+        url,
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+        },
+        body: json.encode({'refreshToken': refreshToken}),
+      );
+
+      if (kDebugMode) {
+        print('🔄 Refresh response status: ${response.statusCode}');
+        print('🔄 Refresh response body: ${response.body}');
+      }
+
+      if (response.statusCode == 200) {
+        final data = json.decode(response.body);
+        return {'success': true, 'data': data};
+      } else {
+        final errorBody = response.body.isNotEmpty ? json.decode(response.body) : {};
+        final errorMessage = errorBody['message'] ?? 'Token refresh failed';
+        return {
+          'success': false,
+          'message': errorMessage,
+          'statusCode': response.statusCode,
+        };
+      }
+    } catch (e) {
+      if (kDebugMode) {
+        print('❌ Refresh token network error: $e');
+      }
+      return {
+        'success': false,
+        'message': 'Network error: $e',
+      };
+    }
+  }
+
+  /// Refresh access token using refresh token
+  Future<bool> _refreshAccessToken() async {
+    if (_isRefreshing) {
+      // If already refreshing, wait for it to complete
+      final completer = Completer<bool>();
+      _refreshCompleters.add(completer);
+      return completer.future;
+    }
+
+    if (_refreshToken == null) {
+      return false;
+    }
+
+    _isRefreshing = true;
+
+    try {
+      final url = Uri.parse('$_cachedBaseUrl${AppConstants.refreshEndpoint}');
+      final response = await http.post(
+        url,
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+        },
+        body: json.encode({'refreshToken': _refreshToken}),
+      );
+
+      if (response.statusCode == 200) {
+        final data = json.decode(response.body);
+        if (data['accessToken'] != null && data['refreshToken'] != null) {
+          await _saveTokens(data['accessToken'], data['refreshToken']);
+
+          // Notify all waiting requests
+          for (var completer in _refreshCompleters) {
+            completer.complete(true);
+          }
+          _refreshCompleters.clear();
+
+          return true;
+        }
+      }
+
+      // Token refresh failed - clear tokens
+      await clearToken();
+
+      // Notify all waiting requests
+      for (var completer in _refreshCompleters) {
+        completer.complete(false);
+      }
+      _refreshCompleters.clear();
+
+      return false;
+    } catch (e) {
+      await clearToken();
+
+      // Notify all waiting requests
+      for (var completer in _refreshCompleters) {
+        completer.complete(false);
+      }
+      _refreshCompleters.clear();
+
+      return false;
+    } finally {
+      _isRefreshing = false;
+    }
+  }
+
+  /// Handle HTTP response with automatic token refresh
+  Future<Map<String, dynamic>> _handleResponseWithRefresh(
+    http.Response response,
+    Future<http.Response> Function() retryRequest,
+  ) async {
+    final statusCode = response.statusCode;
+
+    // If unauthorized and we have a refresh token, try to refresh
+    if (statusCode == 401 && _refreshToken != null) {
+      final refreshed = await _refreshAccessToken();
+      if (refreshed) {
+        // Retry the original request with new token
+        final newResponse = await retryRequest();
+        return _handleResponse(newResponse);
+      } else {
+        // Refresh failed - user needs to login again
+        _redirectToLogin();
+        return {
+          'success': false,
+          'message': 'Session expired. Please login again.',
+          'statusCode': 401,
+          'needsLogin': true,
+        };
+      }
+    }
+
+    // If unauthorized and no refresh token, redirect to login
+    if (statusCode == 401) {
+      _redirectToLogin();
+      return {
+        'success': false,
+        'message': 'Unauthorized. Please login.',
+        'statusCode': 401,
+        'needsLogin': true,
+      };
+    }
+
+    return _handleResponse(response);
+  }
+
+  /// Redirect to login page
+  void _redirectToLogin() {
+    // Use the global navigator key to redirect to login
+    final navigator = navigatorKey.currentState;
+    if (navigator != null && navigator.mounted) {
+      // Clear the navigation stack and push login page
+      navigator.pushNamedAndRemoveUntil('/login', (route) => false);
+    }
+  }
+
+  /// Handle HTTP response
+  Map<String, dynamic> _handleResponse(http.Response response) {
+    final statusCode = response.statusCode;
+
+    try {
+      final body = response.body.isNotEmpty ? json.decode(response.body) : {};
+
+      if (statusCode >= 200 && statusCode < 300) {
+        return {'success': true, 'data': body, 'statusCode': statusCode};
+      } else {
+        // Handle message that could be String or List
+        dynamic message = body['message'] ?? body['error'] ?? 'Request failed';
+        if (message is List) {
+          message = message.join(', ');
+        }
+        return {
+          'success': false,
+          'message': message,
+          'statusCode': statusCode,
+          'data': body,
+        };
+      }
+    } catch (e) {
+      return {
+        'success': false,
+        'message': 'Failed to parse response: $e',
+        'statusCode': statusCode,
+      };
+    }
+  }
+
+  /// POST request with automatic token refresh
+  Future<Map<String, dynamic>> post(
+    String endpoint, {
+    Map<String, dynamic>? body,
+    bool includeAuth = true,
+  }) async {
+    try {
+      final fullUrl = '$_cachedBaseUrl$endpoint';
+      if (kDebugMode) {
+        print('API POST: $fullUrl');
+      }
+      final url = Uri.parse(fullUrl);
+
+      Future<http.Response> makeRequest() async {
+        final encodedBody = body != null ? json.encode(body) : null;
+        if (kDebugMode) {
+          print('Making HTTP POST to: ${url.toString()}');
+          print('  Host: ${url.host}');
+          print('  Port: ${url.port}');
+          print('  Path: ${url.path}');
+          print('  Headers: ${_getHeaders(includeAuth: includeAuth)}');
+          print('  Body (raw): $body');
+          print('  Body (encoded): $encodedBody');
+        }
+        return http.post(
+          url,
+          headers: _getHeaders(includeAuth: includeAuth),
+          body: encodedBody,
+        );
+      }
+
+      final response = await makeRequest();
+
+      if (kDebugMode) {
+        print('Response status: ${response.statusCode}');
+      }
+
+      if (includeAuth) {
+        return await _handleResponseWithRefresh(response, makeRequest);
+      } else {
+        return _handleResponse(response);
+      }
+    } catch (e) {
+      if (kDebugMode) {
+        print('POST request failed: $e');
+      }
+      // Provide more specific error messages
+      String errorMessage = 'Network error: ';
+      if (e.toString().contains('SocketException')) {
+        errorMessage += 'Cannot connect to server. Please check your internet connection.';
+      } else if (e.toString().contains('TimeoutException')) {
+        errorMessage += 'Connection timed out. Please try again.';
+      } else if (e.toString().contains('HandshakeException')) {
+        errorMessage += 'SSL/TLS error. Please check your network security settings.';
+      } else if (e.toString().contains('FormatException')) {
+        errorMessage += 'Invalid server URL format.';
+      } else {
+        errorMessage += e.toString();
+      }
+      return {'success': false, 'message': errorMessage};
+    }
+  }
+
+  /// GET request with automatic token refresh
+  Future<Map<String, dynamic>> get(
+    String endpoint, {
+    Map<String, String>? queryParams,
+    bool includeAuth = true,
+  }) async {
+    try {
+      var url = Uri.parse('$_cachedBaseUrl$endpoint');
+      if (queryParams != null) {
+        url = url.replace(queryParameters: queryParams);
+      }
+
+      Future<http.Response> makeRequest() {
+        return http.get(
+          url,
+          headers: _getHeaders(includeAuth: includeAuth),
+        );
+      }
+
+      final response = await makeRequest();
+
+      if (includeAuth) {
+        return await _handleResponseWithRefresh(response, makeRequest);
+      } else {
+        return _handleResponse(response);
+      }
+    } catch (e) {
+      return {'success': false, 'message': 'Network error: $e'};
+    }
+  }
+
+  /// PUT request with automatic token refresh
+  Future<Map<String, dynamic>> put(
+    String endpoint, {
+    Map<String, dynamic>? body,
+    bool includeAuth = true,
+  }) async {
+    try {
+      final url = Uri.parse('$_cachedBaseUrl$endpoint');
+
+      Future<http.Response> makeRequest() {
+        return http.put(
+          url,
+          headers: _getHeaders(includeAuth: includeAuth),
+          body: body != null ? json.encode(body) : null,
+        );
+      }
+
+      final response = await makeRequest();
+
+      if (includeAuth) {
+        return await _handleResponseWithRefresh(response, makeRequest);
+      } else {
+        return _handleResponse(response);
+      }
+    } catch (e) {
+      return {'success': false, 'message': 'Network error: $e'};
+    }
+  }
+
+  /// DELETE request with automatic token refresh
+  Future<Map<String, dynamic>> delete(
+    String endpoint, {
+    bool includeAuth = true,
+  }) async {
+    try {
+      final url = Uri.parse('$_cachedBaseUrl$endpoint');
+
+      Future<http.Response> makeRequest() {
+        return http.delete(
+          url,
+          headers: _getHeaders(includeAuth: includeAuth),
+        );
+      }
+
+      final response = await makeRequest();
+
+      if (includeAuth) {
+        return await _handleResponseWithRefresh(response, makeRequest);
+      } else {
+        return _handleResponse(response);
+      }
+    } catch (e) {
+      return {'success': false, 'message': 'Network error: $e'};
+    }
+  }
+
+  // ============ Authentication APIs ============
+
+  /// Login
+  Future<Map<String, dynamic>> login(String email, String password) async {
+    final response = await post(
+      AppConstants.loginEndpoint,
+      body: {'email': email, 'password': password},
+      includeAuth: false,
+    );
+
+    // Backend returns: {user, accessToken, refreshToken}
+    if (response['success']) {
+      final data = response['data'];
+      if (data['accessToken'] != null && data['refreshToken'] != null) {
+        await _saveTokens(data['accessToken'], data['refreshToken']);
+      }
+      if (data['user'] != null) {
+        await _saveUserData(data['user']);
+      }
+    }
+
+    return response;
+  }
+
+  /// Register
+  Future<Map<String, dynamic>> register({
+    required String name,
+    required String email,
+    String? phone,
+    required String password,
+  }) async {
+    final body = {
+      'name': name,
+      'email': email,
+      'password': password,
+    };
+
+    // Only add phone if it's not empty
+    if (phone != null && phone.isNotEmpty) {
+      body['phone'] = phone;
+    }
+
+    final response = await post(
+      AppConstants.registerEndpoint,
+      body: body,
+      includeAuth: false,
+    );
+
+    // Backend returns: {user, accessToken, refreshToken}
+    if (response['success']) {
+      final data = response['data'];
+      if (data['accessToken'] != null && data['refreshToken'] != null) {
+        await _saveTokens(data['accessToken'], data['refreshToken']);
+      }
+      if (data['user'] != null) {
+        await _saveUserData(data['user']);
+      }
+    }
+
+    return response;
+  }
+
+  /// Logout
+  Future<Map<String, dynamic>> logout() async {
+    final response = await post(
+      AppConstants.logoutEndpoint,
+      body: {'refreshToken': _refreshToken},
+    );
+    await clearToken();
+    return response;
+  }
+
+  /// Check if user is authenticated
+  bool get isAuthenticated => _authToken != null && _refreshToken != null;
+
+  // ============ User APIs ============
+
+  /// Get user profile
+  Future<Map<String, dynamic>> getProfile() async {
+    return await get(AppConstants.profileEndpoint);
+  }
+
+  /// Update user profile
+  Future<Map<String, dynamic>> updateProfile(Map<String, dynamic> data) async {
+    return await put(AppConstants.profileEndpoint, body: data);
+  }
+
+  // ============ Churches APIs ============
+
+  /// Get all churches
+  Future<Map<String, dynamic>> getChurches({Map<String, String>? filters}) async {
+    return await get(AppConstants.churchesEndpoint, queryParams: filters);
+  }
+
+  /// Get single church
+  Future<Map<String, dynamic>> getChurch(String churchId) async {
+    return await get('${AppConstants.churchesEndpoint}/$churchId');
+  }
+
+  /// Subscribe to church
+  Future<Map<String, dynamic>> subscribeToChurch(String churchId, {bool notificationsEnabled = true}) async {
+    return await post('/subscriptions', body: {
+      'churchId': churchId,
+      'notificationsEnabled': notificationsEnabled,
+    });
+  }
+
+  /// Follow church
+  Future<Map<String, dynamic>> followChurch(String churchId) async {
+    return await post('${AppConstants.churchesEndpoint}/$churchId/follow');
+  }
+
+  /// Unfollow church
+  Future<Map<String, dynamic>> unfollowChurch(String churchId) async {
+    return await delete('${AppConstants.churchesEndpoint}/$churchId/follow');
+  }
+
+  // ============ Quests APIs ============
+
+  /// Get all quests
+  Future<Map<String, dynamic>> getQuests({Map<String, String>? filters}) async {
+    return await get(AppConstants.questsEndpoint, queryParams: filters);
+  }
+
+  /// Get single quest
+  Future<Map<String, dynamic>> getQuest(String questId) async {
+    return await get('${AppConstants.questsEndpoint}/$questId');
+  }
+
+  /// Contribute to quest
+  Future<Map<String, dynamic>> contributeToQuest(
+    String questId,
+    double amount,
+  ) async {
+    return await post(
+      '${AppConstants.questsEndpoint}/$questId/contribute',
+      body: {'amount': amount},
+    );
+  }
+
+  // ============ Announcements APIs ============
+
+  /// Get all announcements
+  Future<Map<String, dynamic>> getAnnouncements({Map<String, String>? filters}) async {
+    return await get(AppConstants.announcementsEndpoint, queryParams: filters);
+  }
+
+  /// Get single announcement
+  Future<Map<String, dynamic>> getAnnouncement(String announcementId) async {
+    return await get('${AppConstants.announcementsEndpoint}/$announcementId');
+  }
+
+  // ============ Contributions APIs ============
+
+  /// Get user contributions
+  Future<Map<String, dynamic>> getContributions({Map<String, String>? filters}) async {
+    return await get(AppConstants.contributionsEndpoint, queryParams: filters);
+  }
+
+  /// Get single contribution
+  Future<Map<String, dynamic>> getContribution(String contributionId) async {
+    return await get('${AppConstants.contributionsEndpoint}/$contributionId');
+  }
+
+  // ============ Donations APIs ============
+
+  /// Make a donation to a quest/campaign
+  Future<Map<String, dynamic>> makeDonation({
+    required String campaignId,
+    required double amount,
+    String? message,
+    bool isAnonymous = false,
+    required String paymentProvider,
+    required String paymentPhone,
+  }) async {
+    final body = {
+      'campaignId': campaignId,
+      'amount': amount,
+      'message': message,
+      'isAnonymous': isAnonymous,
+      'paymentProvider': paymentProvider,
+      'paymentPhone': paymentPhone,
+    };
+
+    if (kDebugMode) {
+      print('📤 Making donation request:');
+      print('  Campaign ID: $campaignId');
+      print('  Amount: $amount');
+      print('  Message: $message');
+      print('  Is Anonymous: $isAnonymous');
+      print('  Payment Provider: $paymentProvider');
+      print('  Payment Phone: $paymentPhone');
+      print('  Full body: $body');
+    }
+
+    final response = await post('/donations', body: body);
+
+    if (kDebugMode) {
+      print('📥 Donation Response: $response');
+    }
+
+    return response;
+  }
+}

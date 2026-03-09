@@ -1,0 +1,476 @@
+  void _showContributeDialog(Map<String, dynamic> quest, bool isDark) {
+    final languageProvider = Provider.of<LanguageProvider>(context, listen: false);
+    final amountController = TextEditingController();
+    final messageController = TextEditingController();
+    final phoneController = TextEditingController();
+
+    // Try to get user's saved phone number
+    ApiService().getSavedUserData().then((userData) {
+      if (userData != null && userData['phone'] != null) {
+        phoneController.text = userData['phone'].toString();
+      }
+    });
+
+    String selectedProvider = 'MTN_MOMO';
+    bool isAnonymous = false;
+
+    showDialog(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          backgroundColor: isDark ? const Color(0xFF1B263B) : Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
+          title: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: [Color(0xFF2196F3), Color(0xFF00BCD4)],
+                  ),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Icon(
+                  Icons.favorite,
+                  color: Colors.white,
+                  size: 24,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  languageProvider.translate('contribute_now'),
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                    color: isDark ? Colors.white : Colors.black87,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Campaign title
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF2196F3).withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: const Color(0xFF2196F3).withValues(alpha: 0.3),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.campaign,
+                        color: Color(0xFF2196F3),
+                        size: 20,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          quest['title'] ?? 'Campaign',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: isDark ? Colors.grey[300] : Colors.grey[700],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 20),
+
+                // Amount field
+                TextField(
+                  controller: amountController,
+                  keyboardType: TextInputType.number,
+                  autofocus: true,
+                  style: TextStyle(
+                    color: isDark ? Colors.white : Colors.black87,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  decoration: InputDecoration(
+                    labelText: languageProvider.translate('amount'),
+                    hintText: languageProvider.translate('enter_amount'),
+                    hintStyle: TextStyle(
+                      color: isDark ? Colors.grey[600] : Colors.grey[400],
+                    ),
+                    labelStyle: TextStyle(
+                      color: isDark ? Colors.grey[400] : Colors.grey[600],
+                    ),
+                    prefixIcon: const Icon(Icons.attach_money, color: Color(0xFF2196F3)),
+                    suffixText: 'FCFA',
+                    suffixStyle: TextStyle(
+                      color: isDark ? Colors.grey[400] : Colors.grey[600],
+                      fontWeight: FontWeight.w600,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide(
+                        color: isDark ? Colors.grey[700]! : Colors.grey[300]!,
+                      ),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: const BorderSide(
+                        color: Color(0xFF2196F3),
+                        width: 2,
+                      ),
+                    ),
+                    filled: true,
+                    fillColor: isDark ? const Color(0xFF0D1B2A) : Colors.grey[50],
+                  ),
+                ),
+                const SizedBox(height: 16),
+
+                // Payment provider dropdown
+                DropdownButtonFormField<String>(
+                  initialValue: selectedProvider,
+                  decoration: InputDecoration(
+                    labelText: languageProvider.translate('payment_provider'),
+                    labelStyle: TextStyle(
+                      color: isDark ? Colors.grey[400] : Colors.grey[600],
+                    ),
+                    prefixIcon: const Icon(Icons.payment, color: Color(0xFF2196F3)),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide(
+                        color: isDark ? Colors.grey[700]! : Colors.grey[300]!,
+                      ),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: const BorderSide(
+                        color: Color(0xFF2196F3),
+                        width: 2,
+                      ),
+                    ),
+                    filled: true,
+                    fillColor: isDark ? const Color(0xFF0D1B2A) : Colors.grey[50],
+                  ),
+                  dropdownColor: isDark ? const Color(0xFF1B263B) : Colors.white,
+                  style: TextStyle(
+                    color: isDark ? Colors.white : Colors.black87,
+                    fontSize: 16,
+                  ),
+                  items: const [
+                    DropdownMenuItem(
+                      value: 'MTN_MOMO',
+                      child: Text('MTN Mobile Money'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'ORANGE_MONEY',
+                      child: Text('Orange Money'),
+                    ),
+                  ],
+                  onChanged: (value) {
+                    setDialogState(() {
+                      selectedProvider = value!;
+                    });
+                  },
+                ),
+                const SizedBox(height: 16),
+
+                // Phone number field
+                TextField(
+                  controller: phoneController,
+                  keyboardType: TextInputType.phone,
+                  style: TextStyle(
+                    color: isDark ? Colors.white : Colors.black87,
+                    fontSize: 16,
+                  ),
+                  decoration: InputDecoration(
+                    labelText: languageProvider.translate('phone_number'),
+                    hintText: '+237XXXXXXXXX',
+                    hintStyle: TextStyle(
+                      color: isDark ? Colors.grey[600] : Colors.grey[400],
+                    ),
+                    labelStyle: TextStyle(
+                      color: isDark ? Colors.grey[400] : Colors.grey[600],
+                    ),
+                    prefixIcon: const Icon(Icons.phone, color: Color(0xFF2196F3)),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide(
+                        color: isDark ? Colors.grey[700]! : Colors.grey[300]!,
+                      ),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: const BorderSide(
+                        color: Color(0xFF2196F3),
+                        width: 2,
+                      ),
+                    ),
+                    filled: true,
+                    fillColor: isDark ? const Color(0xFF0D1B2A) : Colors.grey[50],
+                  ),
+                ),
+                const SizedBox(height: 16),
+
+                // Message field (optional)
+                TextField(
+                  controller: messageController,
+                  maxLines: 3,
+                  style: TextStyle(
+                    color: isDark ? Colors.white : Colors.black87,
+                    fontSize: 14,
+                  ),
+                  decoration: InputDecoration(
+                    labelText: '${languageProvider.translate('message')} (${languageProvider.translate('optional')})',
+                    hintText: languageProvider.translate('donation_message_hint'),
+                    hintStyle: TextStyle(
+                      color: isDark ? Colors.grey[600] : Colors.grey[400],
+                    ),
+                    labelStyle: TextStyle(
+                      color: isDark ? Colors.grey[400] : Colors.grey[600],
+                    ),
+                    prefixIcon: const Padding(
+                      padding: EdgeInsets.only(bottom: 50),
+                      child: Icon(Icons.message, color: Color(0xFF2196F3)),
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide(
+                        color: isDark ? Colors.grey[700]! : Colors.grey[300]!,
+                      ),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: const BorderSide(
+                        color: Color(0xFF2196F3),
+                        width: 2,
+                      ),
+                    ),
+                    filled: true,
+                    fillColor: isDark ? const Color(0xFF0D1B2A) : Colors.grey[50],
+                  ),
+                ),
+                const SizedBox(height: 16),
+
+                // Anonymous checkbox
+                InkWell(
+                  onTap: () {
+                    setDialogState(() {
+                      isAnonymous = !isAnonymous;
+                    });
+                  },
+                  borderRadius: BorderRadius.circular(12),
+                  child: Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: isDark ? const Color(0xFF0D1B2A) : Colors.grey[50],
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: isDark ? Colors.grey[700]! : Colors.grey[300]!,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Checkbox(
+                          value: isAnonymous,
+                          onChanged: (value) {
+                            setDialogState(() {
+                              isAnonymous = value ?? false;
+                            });
+                          },
+                          activeColor: const Color(0xFF2196F3),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                languageProvider.translate('donate_anonymously'),
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                  color: isDark ? Colors.white : Colors.black87,
+                                ),
+                              ),
+                              Text(
+                                languageProvider.translate('anonymous_hint'),
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: isDark ? Colors.grey[400] : Colors.grey[600],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(
+                languageProvider.translate('cancel'),
+                style: TextStyle(
+                  color: isDark ? Colors.grey[400] : Colors.grey[600],
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                // Validation
+                final amount = amountController.text.trim();
+                if (amount.isEmpty) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(languageProvider.translate('please_enter_amount')),
+                      backgroundColor: Colors.red,
+                    ),
+                  );
+                  return;
+                }
+
+                final amountValue = double.tryParse(amount);
+                if (amountValue == null || amountValue <= 0) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(languageProvider.translate('invalid_amount')),
+                      backgroundColor: Colors.red,
+                    ),
+                  );
+                  return;
+                }
+
+                final phone = phoneController.text.trim();
+                if (phone.isEmpty) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(languageProvider.translate('please_enter_phone')),
+                      backgroundColor: Colors.red,
+                    ),
+                  );
+                  return;
+                }
+
+                // Capture scaffold messenger before closing dialog
+                final scaffoldMessenger = ScaffoldMessenger.of(context);
+                
+                Navigator.pop(context);
+
+                // Show loading
+                setState(() {
+                  _isLoading = true;
+                });
+
+                try {
+                  debugPrint('💰 Creating donation...');
+                  debugPrint('   Campaign ID: ${quest['id']}');
+                  debugPrint('   Amount: $amountValue FCFA');
+                  debugPrint('   Provider: $selectedProvider');
+                  debugPrint('   Phone: $phone');
+                  debugPrint('   Anonymous: $isAnonymous');
+
+                  final donationBody = {
+                    'campaignId': quest['id'],
+                    'amount': amountValue,
+                    'paymentProvider': selectedProvider,
+                    'paymentPhone': phone,
+                    'isAnonymous': isAnonymous,
+                  };
+
+                  // Add message if provided
+                  final message = messageController.text.trim();
+                  if (message.isNotEmpty) {
+                    donationBody['message'] = message;
+                    debugPrint('   Message: $message');
+                  }
+
+                  final response = await ApiService().post(
+                    '/donations',
+                    body: donationBody,
+                  );
+
+                  debugPrint('📥 Donation Response: $response');
+
+                  if (response['success'] == true) {
+                    // Reload quests to show updated amounts and contributors
+                    await _loadQuests();
+
+                    if (mounted) {
+                      scaffoldMessenger.showSnackBar(
+                        SnackBar(
+                          content: Text(languageProvider.translate('contribution_received')),
+                          backgroundColor: const Color(0xFF2196F3),
+                          behavior: SnackBarBehavior.floating,
+                          duration: const Duration(seconds: 3),
+                        ),
+                      );
+                    }
+                  } else {
+                    debugPrint('❌ Donation failed: ${response['message']}');
+                    if (mounted) {
+                      scaffoldMessenger.showSnackBar(
+                        SnackBar(
+                          content: Text(response['message'] ?? 'Contribution failed'),
+                          backgroundColor: Colors.red,
+                        ),
+                      );
+                    }
+                  }
+                } catch (e, stackTrace) {
+                  debugPrint('❌ Error making contribution: $e');
+                  debugPrint('   Stack trace: $stackTrace');
+                  if (mounted) {
+                    scaffoldMessenger.showSnackBar(
+                      SnackBar(
+                        content: Text('Error: $e'),
+                        backgroundColor: Colors.red,
+                      ),
+                    );
+                  }
+                } finally {
+                  if (mounted) {
+                    setState(() {
+                      _isLoading = false;
+                    });
+                  }
+                }
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF2196F3),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.favorite, size: 18),
+                  const SizedBox(width: 8),
+                  Text(
+                    languageProvider.translate('contribute'),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
